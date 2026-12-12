@@ -31,7 +31,7 @@ from src.evaluation.metrics import (
 # 1. CONFIGURATION
 # =====================================================
 
-DATA_DIR = ROOT / "data" / "processed_unseen"
+DATA_DIR = ROOT / "data" / "processed"
 
 TRAIN_PATH = DATA_DIR / "train_features.parquet"
 VALIDATION_PATH = DATA_DIR / "validation_features.parquet"

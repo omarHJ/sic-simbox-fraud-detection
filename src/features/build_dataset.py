@@ -64,10 +64,13 @@ def build_run(run_dir: Path, run_id: str, config_path: Union[str, Path] = "confi
 
 def build_dataset(
     fraudzen_root: Union[str, Path],
-    output_dir: Union[str, Path] = "data/processed",
+    output_dir: Union[str, Path, None] = None,
     config_path: Union[str, Path] = "configs/config.yaml",
 ) -> dict[str, Path]:
     """Build the features of every run and save one file per split. Returns the saved paths."""
+    if output_dir is None:
+        output_dir = load_config(config_path)["paths"]["processed_data"]
+
     runs = find_runs(fraudzen_root)
     run_split = split_runs(list(runs), config_path=config_path)
     tables = []
@@ -92,7 +95,7 @@ def build_dataset(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build train, validation and test feature files from FraudZen.")
     parser.add_argument("--fraudzen-root", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, default=Path("data/processed"))
+    parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--config", type=Path, default=Path("configs/config.yaml"))
     args = parser.parse_args()
     for split, path in build_dataset(args.fraudzen_root, args.output_dir, args.config).items():

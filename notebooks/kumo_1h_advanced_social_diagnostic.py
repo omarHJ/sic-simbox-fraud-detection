@@ -9,7 +9,7 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 
 ROOT = Path(__file__).resolve().parents[1]
 
-FEATURES_PATH = ROOT / "data" / "processed_unseen" / "validation_features.parquet"
+FEATURES_PATH = ROOT / "data" / "processed" / "validation_features.parquet"
 PREDICTIONS_PATH = ROOT / "reports" / "kumo_final_fit" / "kumo_validation_predictions.csv"
 CONTEXT_PATH = ROOT / "models" / "checkpoints" / "kumo_contexts" / "kumo_1h_context.parquet"
 OUTPUT_DIR = ROOT / "reports" / "kumo_error_analysis_1h"

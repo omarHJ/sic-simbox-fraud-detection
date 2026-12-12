@@ -27,7 +27,7 @@ from src.models.tree_models import get_tree_estimator  # noqa: E402
 # -----------------------------------------------------------------------------
 # Paths and frozen experiment protocol
 # -----------------------------------------------------------------------------
-DATA_DIR = ROOT / "data" / "processed_unseen"
+DATA_DIR = ROOT / "data" / "processed"
 TRAIN_PATH = DATA_DIR / "train_features.parquet"
 VALIDATION_PATH = DATA_DIR / "validation_features.parquet"
 TEST_PATH = DATA_DIR / "test_features.parquet"

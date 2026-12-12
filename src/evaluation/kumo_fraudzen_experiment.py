@@ -512,7 +512,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--processed-dir",
         type=Path,
-        default=Path("data/processed_unseen"),
+        default=Path("data/processed"),
     )
 
     parser.add_argument(

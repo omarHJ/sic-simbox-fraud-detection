@@ -24,7 +24,7 @@ from src.evaluation.metrics import DEFAULT_ALERT_BUDGET
 # =====================================================
 
 TEST_PATH = (
-    ROOT / "data" / "processed_unseen"
+    ROOT / "data" / "processed"
     / "test_features.parquet"
 )
 
