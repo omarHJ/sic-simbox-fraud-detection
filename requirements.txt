@@ -16,3 +16,4 @@ httpx2==2.18.1
 shap==0.54.1
 matplotlib==3.11.2
 fpdf2==2.9.0
+xgboost==3.4.1
