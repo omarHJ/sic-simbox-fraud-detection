@@ -45,7 +45,7 @@ More reports:
 | `src/features/` | Traffic, mobility and data features (`traffic_mobility.py`), call-graph features (`sim_graph_features.py`, `graph_features.py`), the call network for the dashboard (`call_network.py`), building the feature files (`build_dataset.py`) |
 | `src/models/` | Shared pipeline, baselines, XGBoost/CatBoost (`tree_models.py`, `boosting_validation.py`), Kumo-Tabular (`kumo_tabular.py`) |
 | `src/evaluation/` | Metrics, early detection, thresholds, robustness, leakage audit, SHAP (`explainability.py`), case summaries (`case_summary.py`, `llm_client.py`) |
-| `src/utils/replay.py` | Replays call records in time order, like live traffic |
+| `src/utils/replay.py`, `src/utils/live_replay.py` | Replay call records in time order; send SIMs to the API as soon as each window has passed |
 | `api/` | FastAPI service: scoring, SHAP reasons, alert storage |
 | `dashboard/` | Streamlit dashboard for analysts |
 | `notebooks/` | Exploration notebooks and the final-fit and final-test scripts |
@@ -154,6 +154,27 @@ In the dashboard:
 2. Upload `demo_calls.csv`.
 3. Pick an alert. You will see why it was flagged (SHAP) and its call network.
 4. Confirm or dismiss the alert, or download its PDF report.
+
+### Replay a run like live traffic
+
+Instead of uploading a feature table, you can replay one run's call records into the API:
+
+```powershell
+python -m src.utils.live_replay --run-dir "D:\path\to\FraudZen_Cdrs\all_naive\all_naive_3%_50sims" --pause 2 --show-truth
+```
+
+How it works:
+- A clock moves through the run, one simulated hour per step.
+- At each step, only the calls made up to that moment are used.
+- A SIM is scored for a window (1, 6 or 24 h after its first activity) as soon as that window has passed. Its alert appears in the dashboard right away.
+- At the end of the run, SIMs whose 24 h window is still open are scored with what was seen.
+
+The rows it builds are identical to the feature files: checked on all 14,619 rows of `all_naive_3%_50sims`.
+
+Useful options:
+- `--pause` waits that many real seconds after each step, so the audience can watch alerts arrive.
+- `--dry-run` builds the rows without calling the API.
+- `--show-truth` prints how many alerts are real SIM-box cards. Labels are never sent to the API.
 
 The dashboard shows at most 10 alerts for each run, day and window. That is the daily alert budget an analyst can review.
 
