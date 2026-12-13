@@ -110,7 +110,7 @@ python -m src.evaluation.threshold_analysis --help
 ### With Docker (recommended)
 
 1. Put the three model files in `models/checkpoints/boosting/`.
-2. Copy `.env.example` to `.env`, and change the password. Do not commit `.env`.
+2. Copy `.env.example` to `.env`, and change the password. Add `OPENROUTER_API_KEY` only if you want LLM-written summaries. Do not commit `.env`.
 3. Start everything:
 
 ```powershell
@@ -153,7 +153,8 @@ In the dashboard:
 1. Upload `demo_features.csv` and click **Score SIMs**.
 2. Upload `demo_calls.csv`.
 3. Pick an alert. You will see why it was flagged (SHAP) and its call network.
-4. Confirm or dismiss the alert, or download its PDF report.
+4. Generate a case summary, then approve or reject it. Approving a summary does not confirm fraud.
+5. Confirm or dismiss the alert, or download its PDF report.
 
 ### Replay a run like live traffic
 
@@ -190,6 +191,8 @@ The dashboard shows at most 10 alerts for each run, day and window. That is the 
 | `DATABASE_URL` | not set | PostgreSQL address. Without it, alerts are kept in memory |
 | `API_URL` | `http://localhost:8000` | Where the dashboard finds the API |
 | `CALLS_PATH` | not set | Default call-records CSV for the network view |
+| `OPENROUTER_API_KEY` | not set | Lets the LLM help write case summaries through OpenRouter. Without it, use the template summary (no external call) |
+| `OPENROUTER_MODEL` | see `src/evaluation/llm_client.py` | Which OpenRouter model writes the summaries |
 
 ## Run the tests
 
