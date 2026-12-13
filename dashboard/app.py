@@ -20,7 +20,8 @@ CALLS_PATH = os.getenv("CALLS_PATH")
 
 def call(method, path, **kwargs):
     try:
-        response = requests.request(method, API + path, timeout=60, **kwargs)
+        timeout = kwargs.pop("timeout", 60)
+        response = requests.request(method, API + path, timeout=timeout, **kwargs)
         response.raise_for_status()
         return response.json()
     except requests.RequestException as error:
@@ -35,20 +36,103 @@ def load_calls(source):
     calls["timestamp"] = pd.to_datetime(calls["timestamp"], utc=True, errors="coerce")
     return calls
 
-
 def pdf_report(alert):
+    """Generate an alert PDF, including approved summaries only."""
+
+    def clean(value):
+        return (
+            str(value)
+            .encode("latin-1", "replace")
+            .decode("latin-1")
+        )
+
     pdf = FPDF()
     pdf.add_page()
+
     pdf.set_font("Helvetica", size=14)
-    pdf.cell(0, 10, "SIM-box alert report", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(
+        0, 10,
+        "SIM-box alert report",
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+
     pdf.set_font("Helvetica", size=11)
-    lines = [f"{key}: {value}" for key, value in alert.items() if key not in ("explanation", "reasons")]
-    if alert.get("reasons"):
-        lines += ["", "Why it was flagged (features that raised the score most):"]
-        lines += [f"- {reason}" for reason in alert["reasons"]]
-    for line in lines:
-        text = line.encode("latin-1", "replace").decode("latin-1")
-        pdf.cell(0, 8, text, new_x="LMARGIN", new_y="NEXT")
+
+    # Existing alert information.
+    # Large evidence dictionaries are displayed separately.
+    for key, value in alert.items():
+        if key in ("explanation", "reasons", "summary"):
+            continue
+
+        pdf.multi_cell(
+            0, 8,
+            text=clean(f"{key}: {value}"),
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
+
+    # Existing SHAP reasons.
+    reasons = alert.get("reasons") or []
+
+    if reasons:
+        pdf.ln(5)
+        pdf.set_font("Helvetica", style="B", size=12)
+
+        pdf.cell(
+            0, 10,
+            "Why it was flagged",
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
+
+        pdf.set_font("Helvetica", size=10)
+
+        for reason in reasons:
+            pdf.multi_cell(
+                0, 7,
+                text=clean(f"- {reason}"),
+                new_x="LMARGIN",
+                new_y="NEXT",
+            )
+
+    # NEW: Include case summaries only after approval.
+    summary = alert.get("summary")
+
+    if (
+        isinstance(summary, dict)
+        and summary.get("review_status") == "approved"
+    ):
+        pdf.ln(5)
+        pdf.set_font("Helvetica", style="B", size=12)
+
+        pdf.cell(
+            0, 10,
+            "Approved case summary",
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
+
+        pdf.set_font("Helvetica", size=10)
+
+        pdf.multi_cell(
+            0, 7,
+            text=clean(summary.get("summary_text", "")),
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
+
+        pdf.ln(3)
+
+        pdf.multi_cell(
+            0, 7,
+            text=clean(
+                f"Approved by: {summary.get('reviewed_by', 'Unknown')}"
+            ),
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
+
     return bytes(pdf.output())
 
 
@@ -80,7 +164,10 @@ if not alerts:
     st.info("No alerts yet. Upload a feature table in the sidebar to score SIMs.")
     st.stop()
 
-table = pd.DataFrame(alerts).drop(columns=["explanation"], errors="ignore")
+table = pd.DataFrame(alerts).drop(
+    columns=["explanation", "summary"],
+    errors="ignore",
+)
 if "reasons" in table:
     table["reasons"] = table["reasons"].map(lambda r: "; ".join(r) if isinstance(r, list) else "")
 st.dataframe(table, hide_index=True, width="stretch")
@@ -124,7 +211,199 @@ else:
         "SHAP values show how much each feature pushed the score up or down. "
         "They explain the model; they do not prove fraud."
     )
+# =========================================================
+# CASE SUMMARY GENERATION AND ANALYST REVIEW
+# =========================================================
 
+st.subheader("Case summary")
+
+summary = alert.get("summary")
+summary_url = f"/alerts/{chosen}/summary"
+
+
+# ---------------------------------------------------------
+# GENERATE SUMMARY
+# ---------------------------------------------------------
+
+if summary is None:
+
+    if not explanation:
+        st.caption(
+            "A case summary requires a saved SHAP explanation."
+        )
+
+    else:
+        st.caption(
+            "Generate an evidence-based summary using "
+            "the existing SHAP explanation."
+        )
+
+        offline_col, ai_col = st.columns(2)
+
+        if offline_col.button(
+            "Generate case summary",
+            key=f"generate_summary_{chosen}",
+        ):
+            call(
+                "POST",
+                summary_url,
+                json={"use_llm": False},
+            )
+
+            st.rerun()
+
+        if ai_col.button(
+            "Generate AI-assisted summary",
+            key=f"generate_ai_summary_{chosen}",
+        ):
+            call(
+                "POST",
+                summary_url,
+                json={"use_llm": True},
+                timeout=120,
+            )
+
+            st.rerun()
+
+        st.caption(
+            "AI-assisted generation uses OpenRouter. "
+            "If the LLM fails, the backend uses a "
+            "verified deterministic fallback."
+        )
+
+
+# ---------------------------------------------------------
+# DISPLAY SAVED SUMMARY
+# ---------------------------------------------------------
+
+else:
+
+    status = summary.get("review_status", "unknown")
+
+    method = summary.get(
+        "generation_method",
+        "unknown",
+    )
+
+    if status == "pending_review":
+        st.info(
+            "This summary is awaiting analyst approval."
+        )
+
+    elif status == "approved":
+        st.success(
+            "This case summary has been approved."
+        )
+
+    elif status == "rejected":
+        st.warning(
+            "This case summary was rejected."
+        )
+
+    st.write(
+        summary.get("summary_text", "")
+    )
+
+    st.caption(
+        f"Generation method: {method}"
+    )
+
+    if summary.get("generation_warning"):
+        st.warning(
+            summary["generation_warning"]
+        )
+
+    # -----------------------------------------------------
+    # APPROVE OR REJECT
+    # -----------------------------------------------------
+
+    if status == "pending_review":
+
+        st.markdown("**Analyst summary review**")
+
+        reviewer = st.text_input(
+            "Reviewer name",
+            key=f"summary_reviewer_{chosen}",
+        )
+
+        notes = st.text_area(
+            "Review notes (required for rejection)",
+            key=f"summary_notes_{chosen}",
+        )
+
+        approve_col, reject_col = st.columns(2)
+
+        if approve_col.button(
+            "Approve summary",
+            key=f"approve_summary_{chosen}",
+        ):
+
+            if not reviewer.strip():
+                st.error(
+                    "Please enter your name."
+                )
+
+            else:
+                call(
+                    "PATCH",
+                    summary_url,
+                    json={
+                        "decision": "approved",
+                        "reviewer": reviewer.strip(),
+                        "notes": notes.strip() or None,
+                    },
+                )
+
+                st.rerun()
+
+        if reject_col.button(
+            "Reject summary",
+            key=f"reject_summary_{chosen}",
+        ):
+
+            if not reviewer.strip():
+                st.error(
+                    "Please enter your name."
+                )
+
+            elif not notes.strip():
+                st.error(
+                    "Please enter a reason for rejection."
+                )
+
+            else:
+                call(
+                    "PATCH",
+                    summary_url,
+                    json={
+                        "decision": "rejected",
+                        "reviewer": reviewer.strip(),
+                        "notes": notes.strip(),
+                    },
+                )
+
+                st.rerun()
+
+    # -----------------------------------------------------
+    # ALREADY REVIEWED
+    # -----------------------------------------------------
+
+    elif status in ("approved", "rejected"):
+
+        st.caption(
+            f"Reviewed by: {summary.get('reviewed_by', 'Unknown')}"
+        )
+
+        if summary.get("review_notes"):
+            st.write(
+                "**Review notes:**",
+                summary["review_notes"],
+            )
+
+        st.caption(
+            "Summary approval is separate from "
+            "confirming whether the SIM committed fraud."
+        )
 st.subheader("Call network")
 source = calls_file if calls_file is not None else CALLS_PATH
 if source is None:

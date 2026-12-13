@@ -10,6 +10,16 @@ from fastapi import FastAPI, HTTPException
 from api import db, explain
 from api.schemas import PredictRequest, PredictResponse, StatusUpdate
 
+from api.case_summaries import (
+    create_alert_case_summary,
+    review_alert_case_summary,
+)
+
+from api.schemas import (
+    SummaryGenerateRequest,
+    SummaryReviewRequest,
+)
+
 WINDOWS = (1, 6, 24)
 BUDGET = int(os.getenv("DAILY_ALERT_BUDGET", "10"))
 
@@ -134,3 +144,140 @@ def review(alert_id: int, update: StatusUpdate):
     if not db.set_status(alert_id, update.status):
         raise HTTPException(404, "Alert not found")
     return {"id": alert_id, "status": update.status}
+
+# =========================================================
+# GENERATE CASE SUMMARY
+# =========================================================
+
+@app.post("/alerts/{alert_id}/summary")
+def generate_alert_summary(
+    alert_id: int,
+    request: SummaryGenerateRequest,
+):
+    """
+    Generate a summary from main's saved SHAP evidence.
+
+    The existing summary is returned if one
+    has already been generated.
+    """
+
+    alert = db.get_alert(alert_id)
+
+    if alert is None:
+        raise HTTPException(404, "Alert not found")
+
+    existing = alert.get("summary")
+
+    if existing is not None:
+        return existing
+
+    try:
+        summary = create_alert_case_summary(
+            alert,
+            enable_llm=request.use_llm,
+        )
+
+    except (ValueError, TypeError) as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error),
+        ) from None
+
+    saved = db.save_summary_if_absent(
+        alert_id,
+        summary,
+    )
+
+    if not saved:
+        current = db.get_alert(alert_id)
+
+        if current is None:
+            raise HTTPException(404, "Alert not found")
+
+        if current.get("summary") is not None:
+            return current["summary"]
+
+        raise HTTPException(
+            409,
+            "Summary could not be saved.",
+        )
+
+    return summary
+
+
+# =========================================================
+# GET CASE SUMMARY
+# =========================================================
+
+@app.get("/alerts/{alert_id}/summary")
+def get_alert_summary(alert_id: int):
+    alert = db.get_alert(alert_id)
+
+    if alert is None:
+        raise HTTPException(404, "Alert not found")
+
+    summary = alert.get("summary")
+
+    if summary is None:
+        raise HTTPException(
+            404,
+            "No summary has been generated for this alert.",
+        )
+
+    return summary
+
+
+# =========================================================
+# APPROVE OR REJECT SUMMARY
+# =========================================================
+
+@app.patch("/alerts/{alert_id}/summary")
+def review_alert_summary(
+    alert_id: int,
+    request: SummaryReviewRequest,
+):
+    """
+    Review summary text only.
+
+    This does not confirm or dismiss fraud.
+    """
+
+    alert = db.get_alert(alert_id)
+
+    if alert is None:
+        raise HTTPException(404, "Alert not found")
+
+    existing = alert.get("summary")
+
+    if existing is None:
+        raise HTTPException(
+            404,
+            "No summary has been generated for this alert.",
+        )
+
+    try:
+        reviewed = review_alert_case_summary(
+            existing,
+            decision=request.decision,
+            reviewer=request.reviewer,
+            notes=request.notes,
+        )
+
+    except (ValueError, TypeError) as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error),
+        ) from None
+
+    saved = db.save_reviewed_summary(
+        alert_id,
+        reviewed,
+    )
+
+    if not saved:
+        raise HTTPException(
+            409,
+            "Summary changed or was already reviewed.",
+        )
+
+    return reviewed

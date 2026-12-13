@@ -6,6 +6,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:?Set POSTGRES_USER}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB}
       MODEL_DIR: /app/models/checkpoints/boosting   # xgboost_1h/6h/24h.joblib
       MODEL_NAME: xgboost
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
     ports:
       - "8000:8000"
     volumes:
