@@ -1,6 +1,5 @@
 # Install the core requirements first, then add packages supported by the
 # selected Colab runtime and the confirmed Kumo-Tabular integration.
 -r requirements.txt
-xgboost>=2.1,<4
 catboost>=1.2,<2
 structured-data-models==0.3.0

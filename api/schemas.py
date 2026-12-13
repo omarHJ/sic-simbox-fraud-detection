@@ -1,4 +1,4 @@
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -21,8 +21,10 @@ class Prediction(BaseModel):
     window_hours: int
     observation_day: int
     score: float
+    threshold: float
     is_alert: bool
     reasons: list[str] = []
+    explanation: Optional[dict[str, Any]] = None   # SHAP values for alerts, in log-odds
 
 
 class PredictResponse(BaseModel):

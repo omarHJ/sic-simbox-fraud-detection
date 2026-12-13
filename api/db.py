@@ -1,10 +1,11 @@
+import json
 import os
 
 import psycopg
 from psycopg.rows import dict_row
 
 KEYS = ("run_id", "sim_id", "window_hours", "observation_day")
-COLS = KEYS + ("score", "model_name")
+COLS = KEYS + ("score", "model_name", "explanation")
 _memory: list[dict] = []
 
 
@@ -26,16 +27,19 @@ def init_db():
             score DOUBLE PRECISION, model_name TEXT,
             status TEXT NOT NULL DEFAULT 'open',
             UNIQUE (run_id, sim_id, window_hours, observation_day))""")
+        _query("ALTER TABLE alerts ADD COLUMN IF NOT EXISTS explanation TEXT")
 
 
 def save_alert(alert: dict):
     """Insert or rescore an alert. The analyst's decision is never overwritten."""
+    alert = {**alert, "explanation": alert.get("explanation")}
     if _url():
+        values = [json.dumps(alert[c]) if c == "explanation" and alert[c] is not None else alert[c] for c in COLS]
         _query(
-            f"INSERT INTO alerts ({','.join(COLS)}) VALUES (%s,%s,%s,%s,%s,%s) "
+            f"INSERT INTO alerts ({','.join(COLS)}) VALUES ({','.join(['%s'] * len(COLS))}) "
             f"ON CONFLICT ({','.join(KEYS)}) DO UPDATE "
-            "SET score = EXCLUDED.score, model_name = EXCLUDED.model_name",
-            [alert[c] for c in COLS],
+            "SET score = EXCLUDED.score, model_name = EXCLUDED.model_name, explanation = EXCLUDED.explanation",
+            values,
         )
         return
     for row in _memory:
@@ -47,7 +51,8 @@ def save_alert(alert: dict):
 
 def list_alerts():
     if _url():
-        return _query("SELECT * FROM alerts ORDER BY score DESC")
+        rows = _query("SELECT * FROM alerts ORDER BY score DESC")
+        return [{**r, "explanation": json.loads(r["explanation"]) if r.get("explanation") else None} for r in rows]
     return sorted(_memory, key=lambda r: -r["score"])
 
 
