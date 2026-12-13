@@ -24,7 +24,7 @@ class Prediction(BaseModel):
     threshold: float
     is_alert: bool
     reasons: list[str] = []
-    explanation: Optional[dict[str, Any]] = None   # SHAP values for alerts, in log-odds
+    explanation: Optional[dict[str, Any]] = None
 
 
 class PredictResponse(BaseModel):
@@ -34,3 +34,17 @@ class PredictResponse(BaseModel):
 
 class StatusUpdate(BaseModel):
     status: Literal["open", "confirmed", "dismissed"]
+
+
+# =========================================================
+# CASE SUMMARY REQUESTS
+# =========================================================
+
+class SummaryGenerateRequest(BaseModel):
+    use_llm: bool = False
+
+
+class SummaryReviewRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+    reviewer: str = Field(min_length=1, max_length=200)
+    notes: Optional[str] = None
