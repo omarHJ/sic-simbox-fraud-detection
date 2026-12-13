@@ -9,13 +9,13 @@ import streamlit as st
 from fpdf import FPDF
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # lets "streamlit run dashboard/app.py" import src
+from dashboard.scoring import score_table  # noqa: E402
 from src.features.call_network import build_call_network, network_to_dot  # noqa: E402
 
 API = os.getenv("API_URL", "http://localhost:8000")
 # Optional CSV of call records for the network view, used when nothing is uploaded
 # (columns run_id, caller_id, callee_id, timestamp, and optionally CDR_type and duration_seconds).
 CALLS_PATH = os.getenv("CALLS_PATH")
-KEYS = ["run_id", "sim_id", "window_hours", "observation_day"]
 
 
 def call(method, path, **kwargs):
@@ -155,17 +155,8 @@ with st.sidebar:
     upload = st.file_uploader("Score a feature table (CSV)", type="csv")
     if upload and st.button("Score SIMs"):
         table = pd.read_csv(upload, dtype={"run_id": str, "sim_id": str})
-        skip = set(KEYS) | {"fraud_label", "is_fraud", "split", "first_activity",
-                            "run_end", "observed_hours", "is_window_complete", "seen_in_train"}
-        features = [c for c in table.columns if c not in skip]
-        rows = []
-        for record in table.astype(object).where(table.notna(), None).to_dict("records"):
-            row = {k: record[k] for k in KEYS if k in record}
-            row["features"] = {c: record[c] for c in features}
-            rows.append(row)
-        result = call("POST", "/predict", json={"rows": rows})
-        found = sum(p["is_alert"] for p in result["predictions"])
-        st.success(f"{found} alerts from {len(rows)} rows ({result['model_name']})")
+        found, total, names = score_table(table, lambda rows: call("POST", "/predict", json={"rows": rows}))
+        st.success(f"{found} alerts from {total} rows ({', '.join(sorted(names))})")
     calls_file = st.file_uploader("Call records for network view (CSV)", type="csv")
 
 alerts = call("GET", "/alerts")
