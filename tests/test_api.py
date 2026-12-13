@@ -16,7 +16,7 @@ def client(monkeypatch):
 
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok", "model_loaded": False}
+    assert client.get("/health").json()["model_loaded"] is False
 
 
 def test_predict_and_review(client):

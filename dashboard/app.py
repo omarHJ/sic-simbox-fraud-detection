@@ -2,6 +2,7 @@ import os
 import sys
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import requests
 import streamlit as st
@@ -41,10 +42,26 @@ def pdf_report(alert):
     pdf.set_font("Helvetica", size=14)
     pdf.cell(0, 10, "SIM-box alert report", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", size=11)
-    for key, value in alert.items():
-        text = f"{key}: {value}".encode("latin-1", "replace").decode("latin-1")
+    lines = [f"{key}: {value}" for key, value in alert.items() if key not in ("explanation", "reasons")]
+    if alert.get("reasons"):
+        lines += ["", "Why it was flagged (features that raised the score most):"]
+        lines += [f"- {reason}" for reason in alert["reasons"]]
+    for line in lines:
+        text = line.encode("latin-1", "replace").decode("latin-1")
         pdf.cell(0, 8, text, new_x="LMARGIN", new_y="NEXT")
     return bytes(pdf.output())
+
+
+def contribution_table(explanation, top=8):
+    """The features that moved this SIM's score most, largest first."""
+    rows = explanation["feature_contributions"][:top]
+    return pd.DataFrame({
+        "feature": [r["feature"] for r in rows],
+        "value": [r["value"] for r in rows],
+        "effect on score": ["raises risk" if r["shap_value"] > 0 else "lowers risk" if r["shap_value"] < 0 else "none"
+                            for r in rows],
+        "SHAP (log-odds)": [round(r["shap_value"], 3) for r in rows],
+    })
 
 
 st.set_page_config(page_title="Voyager alerts", layout="wide")
@@ -72,7 +89,9 @@ if not alerts:
     st.info("No alerts yet. Upload a feature table in the sidebar to score SIMs.")
     st.stop()
 
-table = pd.DataFrame(alerts)
+table = pd.DataFrame(alerts).drop(columns=["explanation"], errors="ignore")
+if "reasons" in table:
+    table["reasons"] = table["reasons"].map(lambda r: "; ".join(r) if isinstance(r, list) else "")
 st.dataframe(table, hide_index=True, width="stretch")
 
 by_id = {a["id"]: a for a in alerts}
@@ -90,7 +109,30 @@ for column, label, status in [(confirm, "Confirm fraud", "confirmed"), (dismiss,
 report.download_button("Download PDF", pdf_report(alert), f"alert_{chosen}.pdf", "application/pdf")
 
 st.subheader("Why it was flagged")
-st.caption("Explanations are not connected yet.")
+explanation = alert.get("explanation")
+if not explanation:
+    st.caption("No explanation for this alert. The model in use does not provide SHAP values.")
+else:
+    for reason in alert.get("reasons") or []:
+        st.markdown(f"- {reason}")
+    shap_table = contribution_table(explanation)
+    bars = shap_table.rename(columns={"SHAP (log-odds)": "shap"})
+    st.altair_chart(
+        alt.Chart(bars).mark_bar().encode(
+            x=alt.X("shap:Q", title="SHAP value (log-odds)"),
+            y=alt.Y("feature:N", sort=None, title=None),      # biggest effect first
+            color=alt.condition("datum.shap > 0", alt.value("#f47230"), alt.value("#8a8a8a")),
+            tooltip=["feature", "value", "shap"],
+        ),
+        width="stretch",
+    )
+    st.dataframe(shap_table, hide_index=True, width="stretch")
+    st.caption(
+        f"Score {explanation['fraud_score']:.3f}, alert threshold {explanation['threshold']:.3f} "
+        f"({explanation['model_name']}, {explanation['window_hours']} h window). "
+        "SHAP values show how much each feature pushed the score up or down. "
+        "They explain the model; they do not prove fraud."
+    )
 
 st.subheader("Call network")
 source = calls_file if calls_file is not None else CALLS_PATH

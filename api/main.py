@@ -7,44 +7,85 @@ import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 
-from api import db
+from api import db, explain
 from api.schemas import PredictRequest, PredictResponse, StatusUpdate
 
-THRESHOLD = float(os.getenv("ALERT_THRESHOLD", "0.5"))
+WINDOWS = (1, 6, 24)
 BUDGET = int(os.getenv("DAILY_ALERT_BUDGET", "10"))
 
 
-def load_model():
-    """Return the checkpoint bundle saved by pipeline.save_checkpoint, or None."""
-    path = Path(os.getenv("MODEL_PATH", "models/checkpoints/final.joblib"))
-    return joblib.load(path) if path.exists() else None
+def load_models():
+    """Return {window_hours: bundle} for the bundles saved by pipeline.save_checkpoint.
+
+    MODEL_PATH loads one bundle for every window. Otherwise the API loads
+    MODEL_DIR/<MODEL_NAME>_<hours>h.joblib for each window that has a file.
+    """
+    single = os.getenv("MODEL_PATH")
+    if single:
+        path = Path(single)
+        return {None: joblib.load(path)} if path.exists() else {}
+    folder = Path(os.getenv("MODEL_DIR", "models/checkpoints/boosting"))
+    name = os.getenv("MODEL_NAME", "xgboost")
+    return {
+        hours: joblib.load(folder / f"{name}_{hours}h.joblib")
+        for hours in WINDOWS
+        if (folder / f"{name}_{hours}h.joblib").exists()
+    }
 
 
-def score(bundle, rows):
-    """Return (model_name, scores). DEMO_MODEL=1 gives fake scores for UI testing only."""
-    if bundle is None:
+def threshold_of(bundle) -> float:
+    """The threshold chosen on validation for this model, else ALERT_THRESHOLD (default 0.5)."""
+    saved = bundle.get("metadata", {}).get("threshold") if bundle else None
+    return float(saved) if saved is not None else float(os.getenv("ALERT_THRESHOLD", "0.5"))
+
+
+def score(models, rows):
+    """Return (model name, scores, thresholds, explanations), one entry per row."""
+    n = len(rows)
+    if not models:
         if os.getenv("DEMO_MODEL") != "1":
-            raise HTTPException(503, "No model loaded. Add final.joblib or set DEMO_MODEL=1.")
+            raise HTTPException(503, "No model loaded. Add the model files or set DEMO_MODEL=1.")
         fake = [min(1.0, (r.features.get("out_contacts") or 0) / 50) for r in rows]
-        return "DEMO (not a real model)", fake
+        return "DEMO (not a real model)", fake, [threshold_of(None)] * n, [None] * n
 
-    cols = bundle["feature_cols"]
-    meta = bundle.get("metadata", {})
-    for r in rows:
-        missing = [c for c in cols if c not in r.features]
-        if missing:
-            raise HTTPException(422, f"SIM {r.sim_id} is missing features: {missing}")
-        trained = meta.get("window_hours")
-        if trained and r.window_hours != trained:
+    scores, thresholds, explanations = [0.0] * n, [0.0] * n, [None] * n
+    names = set()
+    for hours in sorted({r.window_hours for r in rows}):
+        bundle = models.get(hours, models.get(None))
+        if bundle is None:
+            raise HTTPException(422, f"No model for the {hours}h window. Loaded: {sorted(models)}")
+        trained = bundle.get("metadata", {}).get("window_hours")
+        if trained and trained != hours:
             raise HTTPException(422, f"Model was trained on the {trained}h window only.")
-    X = pd.DataFrame([r.features for r in rows])[cols].astype(float).replace({None: np.nan})
-    return meta.get("model_name", "model"), bundle["pipeline"].predict_proba(X)[:, 1]
+        index = [i for i, r in enumerate(rows) if r.window_hours == hours]
+        cols = bundle["feature_cols"]
+        for i in index:
+            missing = [c for c in cols if c not in rows[i].features]
+            if missing:
+                raise HTTPException(422, f"SIM {rows[i].sim_id} is missing features: {missing}")
+        X = pd.DataFrame([rows[i].features for i in index])[cols].astype(float).replace({None: np.nan})
+        name = bundle.get("metadata", {}).get("model_name", "model")
+        names.add(name)
+        probs = bundle["pipeline"].predict_proba(X)[:, 1]
+        cut = threshold_of(bundle)
+        for i, p in zip(index, probs):
+            scores[i], thresholds[i] = float(p), cut
+
+        # Explain only the alerts: they are the SIMs an analyst will look at.
+        alert_pos = [k for k, p in enumerate(probs) if p >= cut]
+        if alert_pos and explain.can_explain(bundle["pipeline"]):
+            ids = [rows[index[k]].model_dump(include={"run_id", "sim_id", "window_hours"}) for k in alert_pos]
+            found = explain.explain(bundle["pipeline"], X.iloc[alert_pos].reset_index(drop=True),
+                                    probs[alert_pos], cut, name, ids)
+            for k, e in zip(alert_pos, found):
+                explanations[index[k]] = e
+    return "+".join(sorted(names)), scores, thresholds, explanations
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
-    app.state.bundle = load_model()
+    app.state.models = load_models()
     yield
 
 
@@ -53,16 +94,23 @@ app = FastAPI(title="Voyager SIM-box detection", lifespan=lifespan)
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model_loaded": app.state.bundle is not None}
+    models = app.state.models
+    return {
+        "status": "ok",
+        "model_loaded": bool(models),
+        "windows": sorted(h for h in models if h is not None) if models else [],
+        "thresholds": {str(h): threshold_of(b) for h, b in models.items()},
+    }
 
 
 @app.post("/predict", response_model=PredictResponse)
 def predict(request: PredictRequest):
-    name, scores = score(app.state.bundle, request.rows)
+    name, scores, thresholds, explanations = score(app.state.models, request.rows)
     out = []
-    for row, value in zip(request.rows, scores):
+    for row, value, cut, explanation in zip(request.rows, scores, thresholds, explanations):
         item = row.model_dump(exclude={"features"})
-        item.update(score=float(value), is_alert=bool(value >= THRESHOLD), reasons=[])
+        item.update(score=value, threshold=cut, is_alert=bool(value >= cut),
+                    reasons=explain.reasons(explanation), explanation=explanation)
         if item["is_alert"]:
             db.save_alert({**item, "model_name": name})
         out.append(item)
@@ -77,7 +125,7 @@ def alerts():
         key = (a["run_id"], a["observation_day"], a["window_hours"])
         used[key] = used.get(key, 0) + 1
         if used[key] <= BUDGET:
-            out.append(a)
+            out.append({**a, "reasons": explain.reasons(a.get("explanation"))})
     return out
 
 
