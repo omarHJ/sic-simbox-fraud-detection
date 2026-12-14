@@ -68,3 +68,28 @@ def test_dashboard_shows_why_an_alert_was_flagged(monkeypatch):
     assert any("alert threshold 0.450" in caption.value for caption in app.caption)
     table = app.dataframe[0].value                     # the alert list: reasons joined, no raw explanation
     assert "explanation" not in table.columns and table["reasons"][0] == "Distinct outgoing contacts: 55; Callback share: 5%"
+
+
+def test_confirming_an_alert_opens_the_next_open_one(monkeypatch):
+    first = {**ALERT, "id": 1, "sim_id": "24400500001", "score": 0.97}
+    second = {**ALERT, "id": 2, "sim_id": "24400500002", "score": 0.80}
+    patches = []
+
+    def fake_request(method, url, **kwargs):
+        if method == "PATCH":
+            patches.append((url, kwargs["json"]))
+            first["status"] = kwargs["json"]["status"]
+            return _Response({})
+        return _Response([first, second])
+
+    monkeypatch.delenv("CALLS_PATH", raising=False)
+    monkeypatch.setattr(requests, "request", fake_request)
+
+    app = AppTest.from_file("../dashboard/app.py", default_timeout=60).run()
+    assert "24400500001" in app.subheader[-1].value                # highest risk opens first
+    app = next(b for b in app.button if b.label == "Confirm fraud").click().run()
+
+    assert not app.exception
+    assert patches == [("http://localhost:8000/alerts/1", {"status": "confirmed"})]
+    assert "24400500002" in app.subheader[-1].value                # the next open alert
+    assert [m.value for m in app.metric][:2] == ["1", "1"]          # 1 open, 1 confirmed
