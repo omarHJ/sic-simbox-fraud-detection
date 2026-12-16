@@ -37,3 +37,6 @@ Thumbs.db
 /reports/kumo_fraudzen/
 /reports/kumo_positive_share_search/
 /reports/kumo_threshold_search/
+
+# Files for the online demo (streamlit_app.py)
+!deploy/models/*.joblib

@@ -210,6 +210,16 @@ GitHub Actions runs the same tests on every push and pull request.
 - No feature uses another SIM's fraud label.
 - SHAP reasons and case summaries explain the model. They do not prove fraud, and an analyst reviews every alert.
 
+## Online demo
+
+`streamlit_app.py` runs the API and the dashboard as one app for [Streamlit Community Cloud](https://share.streamlit.io).
+It uses the model files in `deploy/models` and one simulated FraudZen validation run in `deploy/demo`.
+
+- **Deploy:** a repo admin creates an app from this repo, branch `main`, file `streamlit_app.py`, Python 3.12.
+- **Storage:** alerts are kept in memory and shared by all visitors. "Reset the demo" or an app restart brings them back.
+- **AI summaries:** the online demo never uses an OpenRouter key, so it writes the template summary.
+- **Sleep:** the free host pauses the app after 12 hours without visitors. The next visitor wakes it up from the page.
+
 ## Team
 
 | Member | Role |
