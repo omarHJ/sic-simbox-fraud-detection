@@ -1,0 +1,2 @@
+[server]
+maxUploadSize = 50   # MB; keeps one large upload from using up the host's memory
