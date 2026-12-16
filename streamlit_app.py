@@ -22,9 +22,7 @@ sys.path.insert(0, str(ROOT))
 os.environ["API_URL"] = API
 os.environ["CALLS_PATH"] = str(DEMO / "calls.csv.gz")
 os.environ.setdefault("MODEL_DIR", str(ROOT / "deploy" / "models"))
-# The demo is public: use the in-memory store and never spend an AI key on visitors.
-os.environ.pop("DATABASE_URL", None)
-os.environ.pop("OPENROUTER_API_KEY", None)
+os.environ.pop("DATABASE_URL", None)          # the online demo keeps its alerts in memory
 
 import pandas as pd  # noqa: E402
 import requests  # noqa: E402
@@ -48,6 +46,16 @@ def load_demo_alerts():
     return score_table(table, post)
 
 
+def use_ai_key():
+    """Hand the OpenRouter key from the host's private Secrets box to the API, if there is one."""
+    try:
+        key = st.secrets.get("OPENROUTER_API_KEY", "")
+    except FileNotFoundError:                 # no secrets set: summaries use the template text
+        return
+    if key:
+        os.environ["OPENROUTER_API_KEY"] = key
+
+
 @st.cache_resource(show_spinner="Starting the demo (about a minute after a long break)...")
 def start_api():
     """Start the API once per app process, load the demo alerts and return a clean copy of them."""
@@ -62,6 +70,7 @@ def start_api():
     return deepcopy(db._memory)
 
 
+use_ai_key()
 clean_alerts = start_api()
 
 

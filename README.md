@@ -217,7 +217,7 @@ It uses the model files in `deploy/models` and one simulated FraudZen validation
 
 - **Deploy:** a repo admin creates an app from this repo, branch `main`, file `streamlit_app.py`, Python 3.12.
 - **Storage:** alerts are kept in memory and shared by all visitors. "Reset the demo" or an app restart brings them back.
-- **AI summaries:** the online demo never uses an OpenRouter key, so it writes the template summary.
+- **AI summaries:** add `OPENROUTER_API_KEY = "..."` in the app's Settings > Secrets, never in the repo. Without it, summaries use the template text.
 - **Sleep:** the free host pauses the app after 12 hours without visitors. The next visitor wakes it up from the page.
 
 ## Team

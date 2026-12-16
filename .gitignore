@@ -40,3 +40,4 @@ Thumbs.db
 
 # Files for the online demo (streamlit_app.py)
 !deploy/models/*.joblib
+.streamlit/secrets.toml
