@@ -32,6 +32,12 @@ def test_online_demo_shows_alerts_and_can_be_reset(monkeypatch):
 
     app = AppTest.from_file("../streamlit_app.py", default_timeout=180).run()
     assert not app.exception
+    assert not os.environ["OPENROUTER_API_KEY"]                   # no secret set: template summaries
+
+    app.secrets["OPENROUTER_API_KEY"] = "not-a-real-key"
+    app = app.run()
+    assert not app.exception
+    assert os.environ["OPENROUTER_API_KEY"] == "not-a-real-key"
     assert metrics(app) == ["30", "0", "0"]
     assert len(app.get("graphviz_chart")) == 1                    # the demo call records are loaded
 
